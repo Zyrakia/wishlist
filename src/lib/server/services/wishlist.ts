@@ -156,6 +156,22 @@ export const WishlistService = createService(db(), {
 	},
 
 	/**
+	 * Fetches a wishlist by slug with its connections and owner name.
+	 *
+	 * @param slug the wishlist slug to lookup
+	 */
+	getBySlugWithConnections: async (client, slug: string) => {
+		const wishlist = await client.query.WishlistTable.findFirst({
+			where: (t, { eq }) => eq(t.slug, slug),
+			with: {
+				connections: { orderBy: (t, { asc }) => asc(t.createdAt) },
+				user: { columns: { name: true } },
+			},
+		});
+		return Ok(wishlist);
+	},
+
+	/**
 	 * Creates a wishlist record.
 	 *
 	 * @param data the wishlist data to insert

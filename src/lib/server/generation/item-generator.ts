@@ -45,10 +45,28 @@ interface DistillOptions {
 	stripRelativeLinks?: boolean;
 }
 
+const LOAD_MORE_TEXT = /load more|show more|see more|view more|show all|see all|load all/i;
+const STABLE_SCROLLS_REQUIRED = 2;
+
+async function clickLoadMore(page: Page) {
+	const button = page
+		.locator('button, [role="button"]')
+		.filter({ hasText: LOAD_MORE_TEXT })
+		.first();
+
+	try {
+		if (!(await button.isVisible())) return;
+		await button.click({ timeout: 5000 });
+		await page.waitForLoadState('networkidle', { timeout: 10000 });
+	} catch (err) {}
+}
+
 async function scrollToBottom(page: Page, maxScrolls: number) {
 	let lastHeight = await page.evaluate(() => document.body.scrollHeight);
+	let stableScrolls = 0;
 
 	for (let i = 0; i < maxScrolls; i++) {
+		await clickLoadMore(page);
 		await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 
 		try {
@@ -57,9 +75,12 @@ async function scrollToBottom(page: Page, maxScrolls: number) {
 		await page.waitForTimeout(1000);
 
 		const newHeight = await page.evaluate(() => document.body.scrollHeight);
-		if (newHeight === lastHeight) break;
-
-		lastHeight = newHeight;
+		if (newHeight === lastHeight) {
+			if (++stableScrolls >= STABLE_SCROLLS_REQUIRED) break;
+		} else {
+			stableScrolls = 0;
+			lastHeight = newHeight;
+		}
 	}
 }
 
@@ -235,39 +256,75 @@ export const generateItemCandidate = async (
 	}
 };
 
+const CHUNK_THRESHOLD = 60_000;
+const CHUNK_SIZE = 50_000;
+const CHUNK_OVERLAP = 2_000;
+
+function chunkPage(page: string) {
+	if (page.length <= CHUNK_THRESHOLD) return [page];
+
+	const chunks: string[] = [];
+	let start = 0;
+
+	while (start < page.length) {
+		let end = Math.min(start + CHUNK_SIZE, page.length);
+		if (end < page.length) {
+			const breakAt = page.lastIndexOf('\n', end);
+			if (breakAt > start) end = breakAt;
+		}
+
+		chunks.push(page.slice(start, end));
+		if (end >= page.length) break;
+		start = Math.max(end - CHUNK_OVERLAP, start + 1);
+	}
+
+	return chunks;
+}
+
 export const generateItemCandidates = async (
 	url: string,
 ): Promise<Result<z.infer<z.ZodArray<typeof CandidateSchema>>, DomainError>> => {
 	const pageResult = await distillUrl(
 		url,
-		{ maxScrolls: 5, priority: 'background' },
+		{ maxScrolls: 20, priority: 'background' },
 		{ stripRelativeLinks: false },
 	);
 	if (pageResult.isErr()) return pageResult;
 
-	const page = pageResult.value;
+	const chunks = chunkPage(pageResult.value);
+	const candidates: ItemCandidate[] = [];
+	let inputTokens = 0;
+	let outputTokens = 0;
+	let totalTokens = 0;
 
 	try {
-		const {
-			object: { result: candidates },
-			usage,
-		} = await generateObject({
-			model: modelHost('mistral-small-latest'),
-			schema: z.object({ result: z.array(CandidateSchema) }),
-			maxRetries: 0,
-			messages: [
-				{ role: 'system', content: SYSTEM_PROMPT },
-				{
-					role: 'system',
-					content:
-						'You are to extract all the candidates you can find (while following the guidelines for each). Place all of the valid candidates into the result array.',
-				},
-				{ role: 'user', content: `URL: ${url}` },
-				{ role: 'user', content: page },
-			],
-		});
+		for (const chunk of chunks) {
+			const {
+				object: { result },
+				usage,
+			} = await generateObject({
+				model: modelHost('mistral-small-latest'),
+				schema: z.object({ result: z.array(CandidateSchema) }),
+				maxRetries: 0,
+				messages: [
+					{ role: 'system', content: SYSTEM_PROMPT },
+					{
+						role: 'system',
+						content:
+							'You are to extract all the candidates you can find (while following the guidelines for each). Place all of the valid candidates into the result array.',
+					},
+					{ role: 'user', content: `URL: ${url}` },
+					{ role: 'user', content: chunk },
+				],
+			});
 
-		reportGenerationUsage(url, usage);
+			inputTokens += usage.inputTokens ?? 0;
+			outputTokens += usage.outputTokens ?? 0;
+			totalTokens += usage.totalTokens ?? 0;
+			candidates.push(...result);
+		}
+
+		reportGenerationUsage(url, { inputTokens, outputTokens, totalTokens });
 
 		return Ok(candidates.filter((v) => v.valid));
 	} catch (err) {

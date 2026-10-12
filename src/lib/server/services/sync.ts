@@ -41,12 +41,15 @@ export const isConnectionSyncing = (connectionId: string) => syncing.has(connect
 const _syncConnection = async (
 	client: DatabaseClient,
 	connectionId: string,
+	{ force = false }: { force?: boolean } = {},
 ): Promise<Result<void, DomainError>> => {
 	const connection = unwrap(await ConnectionsService.getByIdWithItems(connectionId));
 	if (!connection) return Err(DomainError.of('Cannot retrieve connection'));
 
-	const cooldown = cooldownError(connection.lastSyncedAt);
-	if (cooldown) return Err(cooldown);
+	if (!force) {
+		const cooldown = cooldownError(connection.lastSyncedAt);
+		if (cooldown) return Err(cooldown);
+	}
 
 	const candidatesResult = await generateItemCandidates(connection.url);
 	if (candidatesResult.isErr()) {
@@ -81,9 +84,19 @@ const _syncConnection = async (
 		];
 	});
 
-	if (!items.length && !connection.lastSyncedAt) {
+	console.log(
+		`Sync of connection ${connectionId}: found ${items.length} items, ${connection.items.length} existing.`,
+	);
+
+	if (!items.length) {
 		unwrap(await ConnectionsService.updateSyncStatusById(connectionId, { syncError: true }));
-		return Err(DomainError.of('No products found, is the list private?'));
+		return Err(
+			DomainError.of(
+				connection.lastSyncedAt
+					? 'No products found, keeping existing items'
+					: 'No products found, is the list private?',
+			),
+		);
 	}
 
 	await client.transaction(async (tx) => {
@@ -135,5 +148,28 @@ export const SyncService = createService(db(), {
 			.finally(() => syncing.delete(connectionId));
 
 		return Ok(undefined);
+	},
+
+	/**
+	 * Syncs a connection synchronously, ignoring the sync cooldown.
+	 * Fails right away if the connection is missing or already syncing.
+	 *
+	 * @param connectionId the connection to sync
+	 */
+	forceSync: async (client, connectionId: string) => {
+		if (syncing.has(connectionId)) return Err(DomainError.of('Connection is already syncing'));
+
+		const connection = unwrap(await ConnectionsService.getById(connectionId));
+		if (!connection) return Err(DomainError.of('Cannot retrieve connection'));
+
+		syncing.add(connectionId);
+		try {
+			unwrap(
+				await ConnectionsService.updateSyncStatusById(connectionId, { syncError: false }),
+			);
+			return await _syncConnection(client, connectionId, { force: true });
+		} finally {
+			syncing.delete(connectionId);
+		}
 	},
 });

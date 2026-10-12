@@ -28,3 +28,8 @@ vite.config.ts.timestamp-*
 .aider*
 
 .fuse*
+
+# Nix (local dev shell)
+flake.nix
+flake.lock
+.playwright-browsers
