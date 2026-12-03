@@ -364,7 +364,7 @@ export const GroupsService = createService(db(), {
 										wishlists: {
 											where: (t, { ne }) => ne(t.userId, userId),
 											orderBy: (t, { desc }) => desc(t.activityAt),
-											limit: 5,
+											limit: 6,
 										},
 									},
 								},

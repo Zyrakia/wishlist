@@ -1,6 +1,6 @@
 <script lang="ts">
 	import InputGroup from '$lib/components/input-group.svelte';
-	import WishlistSummary from '$lib/components/wishlist-summary.svelte';
+	import MemberCard from '$lib/components/member-card.svelte';
 	import {
 		issueGroupInvite,
 		removeGroupMember,
@@ -10,11 +10,8 @@
 	import { formatDate } from '$lib/util/date';
 	import { firstIssue } from '$lib/util/issue.js';
 	import {
-		ArrowUpRightIcon,
-		CircleUserRoundIcon,
 		MailQuestionMarkIcon,
 		Settings2Icon,
-		ShieldUserIcon,
 		Trash2Icon,
 		UserRoundXIcon,
 		UsersIcon,
@@ -53,78 +50,43 @@
 			{/if}
 		</h3>
 
-		<ul
-			class="flex flex-col gap-4 divide-y divide-accent/50 border-s border-dashed border-border/75 ps-3"
-		>
-			{#each members as { user: member, joinedAt }}
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]">
+			{#each members as { user: member, lists, hasMore } (member.id)}
 				{@const isOwner = member.id === group.ownerId}
 				{@const isMe = member.id === data.user?.id}
 				{@const kickHandler = removeGroupMember.for(member.id)}
 
-				<div class="flex flex-col gap-2">
-					<div class="flex items-center gap-2">
-						<span
-							class={isMe ? 'text-success' : isOwner ? 'text-danger' : 'text-accent'}
-						>
-							{#if isOwner}
-								<ShieldUserIcon />
-							{:else}
-								<CircleUserRoundIcon />
-							{/if}
-						</span>
+				<MemberCard user={member} {lists} {hasMore}>
+					{#snippet tag()}
+						{#if isMe}
+							<span class="shrink-0 text-sm font-semibold text-success italic"
+								>(You)</span
+							>
+						{:else if isOwner}
+							<span class="shrink-0 text-sm font-semibold text-danger italic"
+								>(Owner)</span
+							>
+						{/if}
+					{/snippet}
 
-						<p
-							class="font-bold"
-							title="Group {isOwner ? 'Owner' : 'Member'}{isMe ? ' (You)' : ''}"
-						>
-							{member.name}
-							{#if isMe}
-								<span class="text-text-muted">(You)</span>
-							{/if}
-						</p>
-
+					{#snippet actions()}
 						{#if isOwn && !isOwner}
-							<form {...kickHandler} class="ms-auto">
+							<form {...kickHandler}>
 								<input {...kickHandler.fields.targetId.as('hidden', member.id)} />
 								<button
 									{...kickHandler.buttonProps}
 									title="Kick {member.name}"
-									class="border-0 p-0 text-danger"
+									class="flex items-center gap-1.5 border-danger/40 px-2.5 py-1 text-danger hover:bg-danger/10"
 								>
-									<UserRoundXIcon size={20} />
+									<UserRoundXIcon size={16} />
+									Remove
 								</button>
 							</form>
 						{/if}
-					</div>
-
-					<div
-						class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-light text-text-muted"
-					>
-						<p>Member since: {formatDate(joinedAt, 'mediumD')}</p>
-
-						<a
-							href="/users/{member.id}"
-							class="inline-flex items-center gap-1 font-medium text-accent transition-colors hover:text-accent"
-						>
-							View profile
-							<ArrowUpRightIcon size={14} />
-						</a>
-					</div>
-
-					<div
-						class="grid grid-cols-1 gap-3 pt-2 pb-4 sm:grid-cols-[repeat(auto-fit,minmax(16rem,max-content))]"
-					>
-						{#if !member.wishlists.length}
-							<p class="font-light text-text-muted italic">No wishlists...</p>
-						{:else}
-							{#each member.wishlists as wishlist}
-								<WishlistSummary {wishlist} />
-							{/each}
-						{/if}
-					</div>
-				</div>
+					{/snippet}
+				</MemberCard>
 			{/each}
-		</ul>
+		</div>
 	</div>
 {/snippet}
 

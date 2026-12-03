@@ -1,21 +1,20 @@
 <script lang="ts">
+	import MemberCard from '$lib/components/member-card.svelte';
 	import UserIntro from '$lib/components/user-intro.svelte';
 	import WishlistSummary from '$lib/components/wishlist-summary.svelte';
 	import { resolveGroupInvite } from '$lib/remotes/group.remote';
 	import { clock } from '$lib/runes/clock.svelte';
-	import { seen } from '$lib/runes/seen-ids.svelte';
 	import { formatRelative } from '$lib/util/date';
 	import { firstIssue } from '$lib/util/issue.js';
 	import {
 		ArrowRightIcon,
 		BellDotIcon,
-		FlameIcon,
 		ListPlusIcon,
+		PlusIcon,
 		ScrollTextIcon,
 		UsersIcon,
 		type Icon as IconType,
 	} from '@lucide/svelte';
-	import ms from 'ms';
 	import type { Snippet } from 'svelte';
 
 	let { data } = $props();
@@ -25,7 +24,8 @@
 	const groups = $derived(data.groups);
 	const invites = $derived(data.invites);
 
-	const oneDayMs = ms('1d');
+	const plural = (count: number, word: string, pluralWord = `${word}s`) =>
+		`${count} ${count === 1 ? word : pluralWord}`;
 </script>
 
 {#snippet section(Icon: typeof IconType, title: string, children: Snippet<[]>)}
@@ -147,78 +147,71 @@
 		{/if}
 
 		{#if groups.length}
-			<div class="flex flex-col gap-4">
-				{#each groups as { group, activity }, i}
+			<div class="flex flex-col gap-6">
+				{#each groups as { group, memberCount, owners }}
 					{@const isOwn = group.ownerId === user.id}
-
-					{@const seenLists = groups
-						.slice(0, i)
-						.flatMap((v) => v.activity.map((v) => v.id))}
-
-					{@const filteredActivity = activity.filter((v) => {
-						if (seenLists.includes(v.id)) return false;
-						return v.userId !== user.id;
-					})}
+					{@const hiddenMemberCount = memberCount - 1 - owners.length}
 
 					<div class="flex flex-col gap-2">
 						<div class="flex items-center gap-2">
 							<a
 								href="/groups/{group.id}"
-								class="flex items-center gap-2 font-bold hover:text-accent"
+								class="flex min-w-0 items-center gap-2 hover:text-accent"
 							>
-								<UsersIcon size={16} />
-								{group.name}
+								<span class="truncate font-bold">{group.name}</span>
 
 								{#if isOwn}
 									<span class="text-sm font-semibold text-danger italic"
 										>(Yours)</span
 									>
 								{/if}
+
+								<span class="shrink-0 text-sm font-light text-text-muted">
+									· {plural(memberCount, 'member')}
+								</span>
 							</a>
 
 							<a
 								href="/groups/{group.id}"
-								class="ms-auto flex items-center gap-2 font-light italic hover:text-accent"
+								class="ms-auto flex shrink-0 items-center gap-2 font-light italic hover:text-accent"
 							>
-								{#if isOwn}
-									Manage
-								{:else}
-									View all lists
-								{/if}
-
+								{isOwn ? 'Manage' : 'Open'}
 								<ArrowRightIcon size={16} />
 							</a>
 						</div>
 
 						<div
-							class="grid grid-cols-1 gap-4 border-s border-dashed border-border-strong/75 ps-3 sm:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]"
+							class="grid grid-cols-1 gap-4 border-s border-dashed border-border-strong/75 ps-3 sm:grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]"
 						>
-							{#if filteredActivity.length}
-								{#each filteredActivity as wishlist}
-									{@const wasUpdatedToday =
-										Date.now() - wishlist.activityAt.getTime() <= oneDayMs}
-
-									{@const seenLatestActivity = seen.hasSeen(
-										wishlist.id,
-										wishlist.activityAt.getTime(),
-									)}
-
-									<WishlistSummary {wishlist} author={wishlist.userName}>
-										{#snippet footer()}
-											{#if wasUpdatedToday && !seenLatestActivity}
-												<p
-													class="absolute top-0 right-0 flex max-w-1/2 items-center gap-4 rounded-bl border-b border-l border-border bg-success/15 px-4 py-2 text-sm font-normal"
-												>
-													<FlameIcon class="text-danger" size={18} />
-
-													Updated
-												</p>
-											{/if}
-										{/snippet}
-									</WishlistSummary>
-								{/each}
+							{#each owners as { user: owner, lists, hasMore } (owner.id)}
+								<MemberCard user={owner} {lists} {hasMore} />
 							{:else}
-								<p>No recent activity</p>
+								<p class="font-light text-text-muted italic">
+									No recent activity,
+
+									<a
+										href="/groups/{group.id}"
+										class="text-accent not-italic hover:underline inline-flex flex-row gap-2 items-center"
+									>
+										show all
+
+										<ArrowRightIcon size={16} />
+									</a>
+								</p>
+							{/each}
+
+							{#if owners.length && hiddenMemberCount > 0}
+								<a
+									href="/groups/{group.id}"
+									class="flex flex-col items-center justify-center gap-1 rounded border-2 border-dashed border-border-strong py-8 text-text-muted transition-colors hover:border-primary hover:text-primary"
+								>
+									<span class="flex items-center gap-1 text-lg font-bold">
+										<PlusIcon size={18} />
+										{plural(hiddenMemberCount, 'more person', 'more people')}
+									</span>
+
+									<span class="text-sm">Show All</span>
+								</a>
 							{/if}
 						</div>
 					</div>

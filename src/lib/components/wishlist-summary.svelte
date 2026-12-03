@@ -1,37 +1,39 @@
 <script lang="ts">
 	import type { Wishlist } from '$lib/schemas/wishlist';
-	import { CircleUserRound, GiftIcon } from '@lucide/svelte';
+	import { GiftIcon } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 
 	let {
 		wishlist,
-		author,
+		flat = false,
+		pill,
 		footer,
-	}: { wishlist: Wishlist; author?: string; footer?: Snippet<[]> } = $props();
+	}: { wishlist: Wishlist; flat?: boolean; pill?: Snippet<[]>; footer?: Snippet<[]> } = $props();
 </script>
 
 <a
 	href="/lists/{wishlist.slug}"
-	class="button relative flex w-full max-w-full flex-col rounded border border-border-strong bg-surface p-0 shadow transition-all duration-150 hover:-translate-y-0.5 hover:border-primary hover:shadow-md"
+	class={[
+		'button relative flex w-full max-w-full flex-col rounded border p-0 transition-all duration-150 hover:border-primary',
+		flat
+			? 'border-border bg-surface'
+			: 'border-border-strong bg-surface shadow hover:-translate-y-0.5 hover:shadow-md',
+	]}
 >
-	{#if author}
-		<div
-			class="flex w-max max-w-1/2 items-center gap-2 rounded-br border-r border-b border-border bg-accent/15 px-4 py-2"
-		>
-			<CircleUserRound size={18} class="text-accent" />
-
-			<p class="truncate">{author}</p>
-		</div>
-	{/if}
-
-	<div class="flex h-full flex-col gap-2 p-3">
+	<div class={['flex h-full flex-col', flat ? 'gap-1 px-3 py-2.5' : 'gap-2 p-3']}>
 		<div class="flex flex-1 items-center gap-1.5">
-			<GiftIcon class="text-success" size={24} />
+			<GiftIcon class="shrink-0 text-success" size={flat ? 18 : 24} />
 			<p class="text-base font-semibold wrap-anywhere">{wishlist.name}</p>
+
+			{#if pill}
+				<div class="ms-auto shrink-0">
+					{@render pill()}
+				</div>
+			{/if}
 		</div>
 
 		{#if wishlist.description}
-			<p class="mt-1 truncate font-light">
+			<p class={['truncate font-light', flat ? 'text-sm text-text-muted' : 'mt-1']}>
 				{wishlist.description}
 			</p>
 		{:else if footer}
@@ -40,9 +42,7 @@
 
 		{#if footer}
 			<div class="mt-auto">
-				{#if footer}
-					{@render footer()}
-				{/if}
+				{@render footer()}
 			</div>
 		{/if}
 	</div>

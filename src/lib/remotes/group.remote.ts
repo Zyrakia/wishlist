@@ -91,7 +91,9 @@ export const issueGroupInvite = form(
 		const user = verifyAuth();
 		if (!group_id) error(400, 'A group ID is required');
 
-		const group = unwrap(await GroupsService.getByIdWithInviteCountsForOwner(group_id, user.id));
+		const group = unwrap(
+			await GroupsService.getByIdWithInviteCountsForOwner(group_id, user.id),
+		);
 
 		if (!group) error(400, 'Invalid group ID provided');
 		if (group.memberCount >= group.memberLimit) invalid('The group is alrady full');
@@ -123,7 +125,9 @@ export const issueGroupInvite = form(
 				variables: {
 					SENDER: group.owner.name,
 					GROUP: group.name,
-					INVITE_LINK: UrlBuilder.from('/groups/invite').segment(createdInvite.id).toAbsolute(url),
+					INVITE_LINK: UrlBuilder.from('/groups/invite')
+						.segment(createdInvite.id)
+						.toAbsolute(url),
 				},
 			},
 		});
@@ -206,27 +210,43 @@ export const getMyInvites = query(async () => {
 	return unwrap(await GroupsService.listInvitesByEmail(user.email));
 });
 
+const MEMBER_LIST_LIMIT = 4;
+
 export const getGroupActivity = query(async () => {
+	const ACTIVITY_LIMIT = 10;
+	const USER_ACTIVITY_LIMIT = 5;
+
 	const user = verifyAuth();
 
 	const memberships = unwrap(await GroupsService.listActivityByUserId(user.id));
+	const shownListIds = new Set<string>();
 
 	return memberships.map(({ group }) => {
-		const wishlists = group.members.flatMap((member) => {
-			return member.user.wishlists.map((wishlist) => ({
-				...wishlist,
-				userId: member.user.id,
-				userName: member.user.name,
-			}));
-		});
+		const recent = group.members
+			.flatMap(({ user }) =>
+				user.wishlists.slice(0, USER_ACTIVITY_LIMIT).map((list) => ({ list, user })),
+			)
+			.filter(({ list }) => !shownListIds.has(list.id))
+			.sort((a, b) => b.list.activityAt.getTime() - a.list.activityAt.getTime())
+			.slice(0, ACTIVITY_LIMIT);
 
-		wishlists.sort((a, b) => {
-			return b.activityAt.getTime() - a.activityAt.getTime();
-		});
+		recent.forEach(({ list }) => shownListIds.add(list.id));
+
+		const owners = [...Map.groupBy(recent, (entry) => entry.user.id).values()].map(
+			(entries) => {
+				const { id, name, wishlists } = entries[0].user;
+				return {
+					user: { id, name },
+					lists: entries.map((entry) => entry.list),
+					hasMore: wishlists.length > entries.length,
+				};
+			},
+		);
 
 		return {
 			group: { ...group, members: undefined },
-			activity: wishlists.slice(0, 5),
+			memberCount: group.members.length,
+			owners,
 		};
 	});
 });
@@ -243,7 +263,15 @@ export const getGroupById = query(z.object({ groupId: z.string() }), async ({ gr
 
 export const getGroupMembers = query(z.object({ groupId: z.string() }), async ({ groupId }) => {
 	if (!(await isGroupMember(groupId))) error(404);
-	return unwrap(await GroupsService.listMembersWithListsByGroupId(groupId));
+	const memberships = unwrap(
+		await GroupsService.listMembersWithListsByGroupId(groupId, MEMBER_LIST_LIMIT + 1),
+	);
+
+	return memberships.map(({ user }) => ({
+		user: { id: user.id, name: user.name },
+		lists: user.wishlists.slice(0, MEMBER_LIST_LIMIT),
+		hasMore: user.wishlists.length > MEMBER_LIST_LIMIT,
+	}));
 });
 
 export const getGroupInvites = query(z.object({ groupId: z.string() }), async ({ groupId }) => {
