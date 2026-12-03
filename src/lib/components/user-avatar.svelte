@@ -15,7 +15,7 @@
 </script>
 
 <span
-	class="grid shrink-0 place-items-center rounded-full border-1 border-border-strong bg-muted font-bold {className} shadow shadow-muted"
+	class="grid shrink-0 place-items-center rounded-full border border-border-strong bg-muted font-bold {className} shadow shadow-muted"
 >
 	{initials}
 </span>
