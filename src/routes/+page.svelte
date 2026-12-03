@@ -165,10 +165,6 @@
 										>(Yours)</span
 									>
 								{/if}
-
-								<span class="shrink-0 text-sm font-light text-text-muted">
-									· {plural(memberCount, 'member')}
-								</span>
 							</a>
 
 							<a
