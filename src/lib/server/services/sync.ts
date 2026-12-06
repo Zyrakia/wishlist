@@ -1,8 +1,8 @@
 import { ItemSchema } from '$lib/schemas/item';
 import { formatRelative } from '$lib/util/date';
 import { safePrune } from '$lib/util/safe-prune';
-import { dissectUrl } from '$lib/util/url';
-import { randomUUID } from 'crypto';
+import { parseUrl } from '$lib/util/url';
+import { createHash, randomUUID } from 'crypto';
 import ms from 'ms';
 import { Err, Ok, type Result } from 'ts-results-es';
 
@@ -15,16 +15,46 @@ import { WishlistService } from './wishlist';
 
 const SYNC_DELAY = ms('1h');
 
-export const normalizeCompareUrl = (raw: string) => {
-	const url = dissectUrl(raw, 'protocol', 'host', 'pathname');
-	if (!url) return raw;
+// Path segments that are generic and don't identify a product. When the last
+// path segment is one of these, the product identity lives in the query string.
+const GENERIC_PATH_SEGMENTS = new Set([
+	'p',
+	'prod',
+	'product',
+	'products',
+	'item',
+	'items',
+	'detail',
+	'details',
+	'view',
+	'page',
+	'buy',
+	'shop',
+	'listing',
+]);
 
-	return `${url.protocol}//${url.host}${url.pathname}`;
+const shortHash = (value: string) => createHash('sha1').update(value).digest('hex').slice(0, 16);
+
+const urlProductId = (url: URL) => {
+	const segments = url.pathname.split('/').filter(Boolean);
+	const numeric = segments.filter((s) => /^\d{6,}$/.test(s)).at(-1);
+	if (numeric) return numeric;
+
+	const last = segments.at(-1);
+	if (last && !GENERIC_PATH_SEGMENTS.has(last.toLowerCase())) return last;
 };
 
 const itemSyncKey = (item: { url?: string | null; name: string }) => {
-	if (item.url) return `url:${normalizeCompareUrl(item.url)}`;
-	return `name:${item.name.trim().toLowerCase()}`;
+	if (!item.url) return `name:${item.name.trim().toLowerCase()}`;
+
+	const url = parseUrl(item.url);
+	if (url) {
+		const productId = urlProductId(url);
+		if (productId) return `url:${url.host}/${productId}`;
+		return `url:${url.host}#${shortHash(`${url.pathname}${url.search}`)}`;
+	}
+
+	return `url:${shortHash(item.url)}`;
 };
 
 const syncing = new Set<string>();
@@ -37,6 +67,101 @@ const cooldownError = (lastSyncedAt: Date | null) => {
 };
 
 export const isConnectionSyncing = (connectionId: string) => syncing.has(connectionId);
+
+const resolveSyncedItems = <
+	T extends {
+		id: string;
+		name: string;
+		url: string | null;
+		imageUrl: string | null;
+		latestPrice?: { price: number; currency: string } | null;
+	},
+>(
+	connection: { id: string; wishlistId: string; items: T[] },
+	candidates: SyncCandidate[],
+) => {
+	const keyToId = new Map(connection.items.map((v) => [itemSyncKey(v), v.id]));
+	const seenKeys = new Set<string>();
+	const referencedIds = new Set<string>();
+	let droppedRefs = 0;
+	let droppedKeys = 0;
+	let droppedInvalid = 0;
+
+	const items = candidates.flatMap((candidate) => {
+		if (candidate.type === 'reference') {
+			const target = connection.items.at(candidate.ref);
+			if (!target) {
+				droppedRefs++;
+				console.warn(
+					`Sync of connection ${connection.id}: dropped reference with out-of-range ref=${candidate.ref}`,
+				);
+
+				return [];
+			}
+
+			if (referencedIds.has(target.id)) {
+				droppedRefs++;
+				return [];
+			}
+
+			const data = safePrune(ItemSchema, candidate);
+			const name = data.name ?? target.name;
+			const url = data.url !== undefined ? data.url : target.url;
+
+			const key = itemSyncKey({ url, name });
+			if (seenKeys.has(key)) {
+				droppedKeys++;
+				return [];
+			}
+
+			seenKeys.add(key);
+			referencedIds.add(target.id);
+
+			return [
+				{
+					id: target.id,
+					wishlistId: connection.wishlistId,
+					connectionId: connection.id,
+					name,
+					notes: '',
+					imageUrl: data.imageUrl !== undefined ? data.imageUrl : target.imageUrl,
+					url,
+					price: data.price ?? target.latestPrice?.price ?? null,
+					priceCurrency: data.priceCurrency ?? target.latestPrice?.currency ?? null,
+				},
+			];
+		}
+
+		if (!candidate.name || !candidate.valid) {
+			droppedInvalid++;
+			return [];
+		}
+
+		const data = safePrune(ItemSchema, candidate);
+		const name = data.name || 'No Product Name';
+
+		const key = itemSyncKey({ url: data.url, name });
+		if (seenKeys.has(key)) {
+			droppedKeys++;
+			return [];
+		}
+
+		seenKeys.add(key);
+
+		return [
+			{
+				id: keyToId.get(key) || randomUUID(),
+				wishlistId: connection.wishlistId,
+				connectionId: connection.id,
+				...data,
+				name,
+				notes: data.notes || '',
+			},
+		];
+	});
+
+	return { items, referencedIds, droppedRefs, droppedKeys, droppedInvalid };
+};
 
 const _syncConnection = async (
 	client: DatabaseClient,
@@ -60,6 +185,7 @@ const _syncConnection = async (
 			priceCurrency: v.latestPrice?.currency ?? null,
 		})),
 	);
+
 	if (candidatesResult.isErr()) {
 		unwrap(await ConnectionsService.updateSyncStatusById(connectionId, { syncError: true }));
 		return candidatesResult;
@@ -67,62 +193,13 @@ const _syncConnection = async (
 
 	const candidates: SyncCandidate[] = candidatesResult.value;
 
-	const keyToId = new Map(connection.items.map((v) => [itemSyncKey(v), v.id]));
-	const seenKeys = new Set<string>();
-	const referencedIds = new Set<string>();
-
-	const items = candidates.flatMap((candidate) => {
-		if (candidate.type === 'reference') {
-			const target = connection.items[candidate.ref];
-			if (!target || referencedIds.has(target.id)) return [];
-			referencedIds.add(target.id);
-
-			const data = safePrune(ItemSchema, candidate);
-			const name = data.name ?? target.name;
-			const url = data.url !== undefined ? data.url : target.url;
-
-			const key = itemSyncKey({ url, name });
-			if (seenKeys.has(key)) return [];
-			seenKeys.add(key);
-
-			return [
-				{
-					id: target.id,
-					wishlistId: connection.wishlistId,
-					connectionId: connection.id,
-					name,
-					notes: '',
-					imageUrl: data.imageUrl !== undefined ? data.imageUrl : target.imageUrl,
-					url,
-					price: data.price ?? target.latestPrice?.price ?? null,
-					priceCurrency: data.priceCurrency ?? target.latestPrice?.currency ?? null,
-				},
-			];
-		}
-
-		if (!candidate.name || !candidate.valid) return [];
-
-		const data = safePrune(ItemSchema, candidate);
-		const name = data.name || 'No Product Name';
-
-		const key = itemSyncKey({ url: data.url, name });
-		if (seenKeys.has(key)) return [];
-		seenKeys.add(key);
-
-		return [
-			{
-				id: keyToId.get(key) || randomUUID(),
-				wishlistId: connection.wishlistId,
-				connectionId: connection.id,
-				...data,
-				name,
-				notes: data.notes || '',
-			},
-		];
-	});
+	const { items, referencedIds, droppedRefs, droppedKeys, droppedInvalid } = resolveSyncedItems(
+		connection,
+		candidates,
+	);
 
 	console.log(
-		`Sync of connection ${connectionId}: found ${items.length} items (${referencedIds.size} referenced), ${connection.items.length} existing.`,
+		`Sync of connection ${connectionId}: ${items.length}/${candidates.length} candidates became items (${referencedIds.size} referenced, ${droppedRefs} dropped refs, ${droppedKeys} duplicate keys, ${droppedInvalid} invalid), ${connection.items.length} existing.`,
 	);
 
 	if (!items.length) {

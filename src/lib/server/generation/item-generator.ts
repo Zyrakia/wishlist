@@ -333,10 +333,11 @@ export const generateItemCandidates = async (
 	let totalTokens = 0;
 
 	try {
-		for (const chunk of chunks) {
+		for (const [chunkIndex, chunk] of chunks.entries()) {
 			const {
 				object: { result },
 				usage,
+				finishReason,
 			} = await generateObject({
 				model: modelHost(ENV.GENERATION_MODEL),
 				schema: z.object({ result: z.array(SyncCandidateSchema) }),
@@ -356,11 +357,24 @@ export const generateItemCandidates = async (
 			outputTokens += usage.outputTokens ?? 0;
 			totalTokens += usage.totalTokens ?? 0;
 			candidates.push(...result);
+
+			const refs = result.filter((v) => v.type === 'reference').length;
+			console.log(
+				`Generation chunk ${chunkIndex + 1}/${chunks.length} (${chunk.length} chars): ${result.length} candidates (${refs} references), finish=${finishReason}` +
+					(finishReason === 'length' ? ' — output truncated!' : ''),
+			);
 		}
 
 		reportGenerationUsage(url, { inputTokens, outputTokens, totalTokens });
 
-		return Ok(candidates.filter((v) => v.type === 'reference' || v.valid));
+		const valid = candidates.filter((v) => v.type === 'reference' || v.valid);
+		if (valid.length < candidates.length) {
+			console.log(
+				`Generation on ${url}: dropped ${candidates.length - valid.length}/${candidates.length} invalid candidates`,
+			);
+		}
+
+		return Ok(valid);
 	} catch (err) {
 		console.warn(err);
 
