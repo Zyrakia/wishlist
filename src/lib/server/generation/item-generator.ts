@@ -1,5 +1,5 @@
 import SYSTEM_PROMPT from '$lib/assets/generation-system-prompt.txt?raw';
-import { APICallError, generateObject } from 'ai';
+import { generateObject } from 'ai';
 import { load as cheerio } from 'cheerio';
 import { devices, type BrowserContextOptions, type Page } from 'playwright';
 import TurndownService from 'turndown';
@@ -13,6 +13,7 @@ import { reportGenerationUsage } from './usage-stats';
 
 import ENV from '$lib/server/env';
 import { parseUrl } from '$lib/util/url';
+import { isRateLimitError } from '../util/ai-error';
 import { isPublicUrl } from '../util/public-address';
 import { DomainError } from '../util/service';
 
@@ -254,7 +255,7 @@ export const generateItemCandidate = async (
 		const { object: candidate, usage } = await generateObject({
 			model: modelHost(ENV.GENERATION_MODEL),
 			schema: CandidateSchema,
-			maxRetries: 0,
+			maxRetries: 3,
 			messages: [
 				{
 					role: 'system',
@@ -272,9 +273,10 @@ export const generateItemCandidate = async (
 	} catch (err) {
 		console.warn(err);
 
-		if (APICallError.isInstance(err) && err.statusCode === 429) {
+		if (isRateLimitError(err)) {
 			return Err(DomainError.of('Generation temporarily disabled'));
 		}
+
 		return Err(DomainError.of('Generation failed'));
 	}
 };
@@ -338,7 +340,7 @@ export const generateItemCandidates = async (
 			} = await generateObject({
 				model: modelHost(ENV.GENERATION_MODEL),
 				schema: z.object({ result: z.array(SyncCandidateSchema) }),
-				maxRetries: 0,
+				maxRetries: 3,
 				messages: [
 					{
 						role: 'system',
@@ -362,7 +364,7 @@ export const generateItemCandidates = async (
 	} catch (err) {
 		console.warn(err);
 
-		if (APICallError.isInstance(err) && err.statusCode === 429) {
+		if (isRateLimitError(err)) {
 			return Err(DomainError.of('Generation temporarily disabled'));
 		}
 
