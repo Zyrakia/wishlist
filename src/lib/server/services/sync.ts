@@ -1,8 +1,8 @@
 import { ItemSchema } from '$lib/schemas/item';
 import { formatRelative } from '$lib/util/date';
 import { safePrune } from '$lib/util/safe-prune';
-import { parseUrl } from '$lib/util/url';
-import { createHash, randomUUID } from 'crypto';
+import { productUrlKey } from '$lib/util/url';
+import { randomUUID } from 'crypto';
 import ms from 'ms';
 import { Err, Ok, type Result } from 'ts-results-es';
 
@@ -15,47 +15,8 @@ import { WishlistService } from './wishlist';
 
 const SYNC_DELAY = ms('1h');
 
-// Path segments that are generic and don't identify a product. When the last
-// path segment is one of these, the product identity lives in the query string.
-const GENERIC_PATH_SEGMENTS = new Set([
-	'p',
-	'prod',
-	'product',
-	'products',
-	'item',
-	'items',
-	'detail',
-	'details',
-	'view',
-	'page',
-	'buy',
-	'shop',
-	'listing',
-]);
-
-const shortHash = (value: string) => createHash('sha1').update(value).digest('hex').slice(0, 16);
-
-const urlProductId = (url: URL) => {
-	const segments = url.pathname.split('/').filter(Boolean);
-	const numeric = segments.filter((s) => /^\d{6,}$/.test(s)).at(-1);
-	if (numeric) return numeric;
-
-	const last = segments.at(-1);
-	if (last && !GENERIC_PATH_SEGMENTS.has(last.toLowerCase())) return last;
-};
-
-const itemSyncKey = (item: { url?: string | null; name: string }) => {
-	if (!item.url) return `name:${item.name.trim().toLowerCase()}`;
-
-	const url = parseUrl(item.url);
-	if (url) {
-		const productId = urlProductId(url);
-		if (productId) return `url:${url.host}/${productId}`;
-		return `url:${url.host}#${shortHash(`${url.pathname}${url.search}`)}`;
-	}
-
-	return `url:${shortHash(item.url)}`;
-};
+const itemSyncKey = (item: { url?: string | null; name: string }) =>
+	item.url ? `url:${productUrlKey(item.url)}` : `name:${item.name.trim().toLowerCase()}`;
 
 const syncing = new Set<string>();
 

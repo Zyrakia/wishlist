@@ -71,6 +71,51 @@ const parseInputUrl = (
 
 export const isRelativePath = (url: string) => /^\/(?!\/)/.test(url.trim());
 
+const GENERIC_PATH_SEGMENTS = new Set([
+	'p',
+	'prod',
+	'product',
+	'products',
+	'item',
+	'items',
+	'detail',
+	'details',
+	'view',
+	'page',
+	'buy',
+	'shop',
+	'listing',
+]);
+
+/**
+ * Extracts the product id from a product URL, e.g. the ASIN in
+ * `https://www.amazon.ca/dp/B0CVNHQ5X7/`. Returns undefined when the URL has
+ * no identifiable product segment.
+ */
+export const urlProductId = (url: URL) => {
+	const segments = url.pathname.split('/').filter(Boolean);
+	const numeric = segments.filter((s) => /^\d{6,}$/.test(s)).at(-1);
+	if (numeric) return numeric;
+
+	const last = segments.at(-1);
+	if (last && !GENERIC_PATH_SEGMENTS.has(last.toLowerCase())) return last;
+};
+
+/**
+ * Builds a stable identity key for a product URL: host + product id when the
+ * URL has one, otherwise host + path + query. Falls back to the raw string for
+ * unparseable URLs.
+ */
+export const productUrlKey = (raw: string) => {
+	const url = parseUrl(raw);
+	if (!url) return raw;
+
+	const productId = urlProductId(url);
+	if (productId) return `${url.host}/${productId}`;
+
+	return `${url.host}${url.pathname}${url.search}`;
+};
+
 export const parseUrl = (input: string | URL, opts: ParseUrlOptions = {}) => {
 	const { assumeProtocol = 'https', allowedProtocols = DEFAULT_ALLOWED_PROTOCOLS, base } = opts;
 	const normalizedProtocols = new Set(allowedProtocols.map(normalizeProtocol));

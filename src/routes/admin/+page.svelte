@@ -212,7 +212,7 @@
 				{:else}
 					<p class="mt-3 text-sm text-text-muted">
 						Resynced {result.synced} of {result.total} connections{#if result.failed}
-							— <span class="font-semibold text-danger">{result.failed} failed</span>
+							- <span class="font-semibold text-danger">{result.failed} failed</span>
 						{/if}
 					</p>
 

@@ -9,6 +9,7 @@ import z from 'zod';
 import { createMistral } from '@ai-sdk/mistral';
 
 import { withBrowserPage, type BrowserPriority } from './browser';
+import { countDistinctProductLinks } from './page-links';
 import { reportGenerationUsage } from './usage-stats';
 
 import ENV from '$lib/server/env';
@@ -326,7 +327,13 @@ export const generateItemCandidates = async (
 				.join('\n')}`
 		: '';
 
-	const chunks = chunkPage(pageResult.value);
+	const page = pageResult.value;
+	const productCount = countDistinctProductLinks(page);
+	if (productCount) {
+		console.log(`Generation on ${url}: page links to ${productCount} distinct products`);
+	}
+
+	const chunks = chunkPage(page);
 	const candidates: SyncCandidate[] = [];
 	let inputTokens = 0;
 	let outputTokens = 0;
@@ -345,7 +352,15 @@ export const generateItemCandidates = async (
 				messages: [
 					{
 						role: 'system',
-						content: `${SYSTEM_PROMPT}\n\nYou are to extract all the candidates you can find (while following the guidelines for each). If EXISTING ITEMS are provided, match page products to their REF-N and output reference candidates for them; only output "new" candidates for products not in that list. Place all of the valid candidates into the result array.`,
+						content: `${SYSTEM_PROMPT}
+
+You are to extract all the candidates you can find (while following the guidelines for each). If EXISTING ITEMS are provided, match page products to their REF-N and output reference candidates for them; only output "new" candidates for products not in that list. Place all of the valid candidates into the result array.${
+						productCount
+							? `
+
+The page links to ${productCount} distinct products. Output exactly one candidate per distinct product URL: products with similar names but different URLs are distinct candidates, and a missing price does not make a product invalid.`
+							: ''
+					}`,
 					},
 					{ role: 'user', content: `URL: ${url}` },
 					...(refsBlock ? [{ role: 'user', content: refsBlock } as const] : []),
@@ -361,7 +376,7 @@ export const generateItemCandidates = async (
 			const refs = result.filter((v) => v.type === 'reference').length;
 			console.log(
 				`Generation chunk ${chunkIndex + 1}/${chunks.length} (${chunk.length} chars): ${result.length} candidates (${refs} references), finish=${finishReason}` +
-					(finishReason === 'length' ? ' — output truncated!' : ''),
+					(finishReason === 'length' ? ' - output truncated!' : ''),
 			);
 		}
 
