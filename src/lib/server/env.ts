@@ -28,6 +28,8 @@ const ENV = createEnvironment({
 		MISTRAL_AI_KEY: z.string(),
 		RESEND_KEY: z.string(),
 		EMAIL_FROM: z.string(),
+		GENERATION_MODEL: z.string().default('mistral-small-latest'),
+		SEARCH_MODEL: z.string().default('mistral-small-latest'),
 	},
 });
 

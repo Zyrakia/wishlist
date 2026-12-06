@@ -7,7 +7,7 @@ import ms from 'ms';
 import { Err, Ok, type Result } from 'ts-results-es';
 
 import { db, type DatabaseClient } from '../db';
-import { generateItemCandidates, type ItemCandidate } from '../generation/item-generator';
+import { generateItemCandidates, type SyncCandidate } from '../generation/item-generator';
 import { createService, DomainError, unwrap } from '../util/service';
 import { ConnectionsService } from './connections';
 import { ItemsService } from './items';
@@ -51,18 +51,55 @@ const _syncConnection = async (
 		if (cooldown) return Err(cooldown);
 	}
 
-	const candidatesResult = await generateItemCandidates(connection.url);
+	const candidatesResult = await generateItemCandidates(
+		connection.url,
+		connection.items.map((v) => ({
+			name: v.name,
+			url: v.url,
+			price: v.latestPrice?.price ?? null,
+			priceCurrency: v.latestPrice?.currency ?? null,
+		})),
+	);
 	if (candidatesResult.isErr()) {
 		unwrap(await ConnectionsService.updateSyncStatusById(connectionId, { syncError: true }));
 		return candidatesResult;
 	}
 
-	const candidates: ItemCandidate[] = candidatesResult.value;
+	const candidates: SyncCandidate[] = candidatesResult.value;
 
 	const keyToId = new Map(connection.items.map((v) => [itemSyncKey(v), v.id]));
 	const seenKeys = new Set<string>();
+	const referencedIds = new Set<string>();
 
 	const items = candidates.flatMap((candidate) => {
+		if (candidate.type === 'reference') {
+			const target = connection.items[candidate.ref];
+			if (!target || referencedIds.has(target.id)) return [];
+			referencedIds.add(target.id);
+
+			const data = safePrune(ItemSchema, candidate);
+			const name = data.name ?? target.name;
+			const url = data.url !== undefined ? data.url : target.url;
+
+			const key = itemSyncKey({ url, name });
+			if (seenKeys.has(key)) return [];
+			seenKeys.add(key);
+
+			return [
+				{
+					id: target.id,
+					wishlistId: connection.wishlistId,
+					connectionId: connection.id,
+					name,
+					notes: '',
+					imageUrl: data.imageUrl !== undefined ? data.imageUrl : target.imageUrl,
+					url,
+					price: data.price ?? target.latestPrice?.price ?? null,
+					priceCurrency: data.priceCurrency ?? target.latestPrice?.currency ?? null,
+				},
+			];
+		}
+
 		if (!candidate.name || !candidate.valid) return [];
 
 		const data = safePrune(ItemSchema, candidate);
@@ -85,7 +122,7 @@ const _syncConnection = async (
 	});
 
 	console.log(
-		`Sync of connection ${connectionId}: found ${items.length} items, ${connection.items.length} existing.`,
+		`Sync of connection ${connectionId}: found ${items.length} items (${referencedIds.size} referenced), ${connection.items.length} existing.`,
 	);
 
 	if (!items.length) {

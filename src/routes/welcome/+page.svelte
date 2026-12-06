@@ -171,7 +171,7 @@
 				</h2>
 
 				<p class="mb-4 leading-relaxed text-text-muted">
-					Paste a product link and our AI fills in the details automatically — name,
+					Paste a product link and our AI fills in the details automatically - name,
 					price, image, everything. You can change whatever you want, or even do it all
 					manually, up to you.
 				</p>

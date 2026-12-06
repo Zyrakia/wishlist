@@ -54,7 +54,7 @@ export const SearchService = createService(db(), {
 			`\n\n---\nPotentially relevant snippets from documentation:\n${joinedDocChunks}`;
 
 		const stream = streamText({
-			model: modelHost('mistral-small-latest'),
+			model: modelHost(ENV.SEARCH_MODEL),
 			maxOutputTokens: MAX_OUTPUT_TOKENS,
 			abortSignal,
 			messages: [

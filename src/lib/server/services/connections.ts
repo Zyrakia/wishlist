@@ -27,8 +27,14 @@ export const ConnectionsService = createService(db(), {
 	getByIdWithItems: async (client, connectionId: string) => {
 		const connection = await client.query.WishlistConnectionTable.findFirst({
 			where: (t, { eq }) => eq(t.id, connectionId),
-			with: { items: { columns: { id: true, url: true, name: true } } },
+			with: {
+				items: {
+					columns: { id: true, url: true, name: true, imageUrl: true },
+					with: { latestPrice: { columns: { price: true, currency: true } } },
+				},
+			},
 		});
+
 		return Ok(connection);
 	},
 
@@ -125,5 +131,4 @@ export const ConnectionsService = createService(db(), {
 			.where(eq(WishlistConnectionTable.id, connectionId));
 		return Ok(undefined);
 	},
-
 });

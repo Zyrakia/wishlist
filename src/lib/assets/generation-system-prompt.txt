@@ -36,3 +36,10 @@ Analyze the input content (HTML/Markdown) to identify valid product candidates.
 * Extract only what is explicitly present in the input.
 * Do not hallucinate attributes.
 * If the content contains no purchasable items, return the schema with \`valid: false\`.
+
+### 5. EXISTING ITEMS & REFERENCES
+You may be given an `EXISTING ITEMS (REF-N)` list with the name, url, and price of items already on the list.
+* If a product on the page matches an existing item — the same product, even if the name or link changed - output a reference candidate: `{"type": "reference", "ref": N, ...}` including any fields you observed (name, url, imageUrl, price, priceCurrency). Omit fields you did not observe; omitted fields are left unchanged.
+* Use `{"type": "new", ...}` only for products that do NOT match any existing item.
+* Never guess or invent a `ref`; only use REF-N values from the provided list.
+* If an existing item is not present anywhere on the page, simply do not reference it.

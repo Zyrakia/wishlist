@@ -29,6 +29,27 @@ const CandidateSchema = z.object({
 
 export type ItemCandidate = z.infer<typeof CandidateSchema>;
 
+const NewCandidateSchema = CandidateSchema.extend({ type: z.literal('new') });
+
+const ReferenceCandidateSchema = CandidateSchema.omit({ valid: true }).extend({
+	type: z.literal('reference'),
+	ref: z.number().int().min(0),
+});
+
+const SyncCandidateSchema = z.discriminatedUnion('type', [
+	NewCandidateSchema,
+	ReferenceCandidateSchema,
+]);
+
+export type SyncCandidate = z.infer<typeof SyncCandidateSchema>;
+
+export interface ExistingItemRef {
+	name: string;
+	url?: string | null;
+	price?: number | null;
+	priceCurrency?: string | null;
+}
+
 interface RenderOptions {
 	maxScrolls?: number;
 	priority?: BrowserPriority;
@@ -231,12 +252,14 @@ export const generateItemCandidate = async (
 
 	try {
 		const { object: candidate, usage } = await generateObject({
-			model: modelHost('mistral-small-latest'),
+			model: modelHost(ENV.GENERATION_MODEL),
 			schema: CandidateSchema,
 			maxRetries: 0,
 			messages: [
-				{ role: 'system', content: SYSTEM_PROMPT },
-				{ role: 'system', content: 'You are to extract only the single best candidate.' },
+				{
+					role: 'system',
+					content: `${SYSTEM_PROMPT}\n\nYou are to extract only the single best candidate.`,
+				},
 				{ role: 'user', content: `URL: ${url}` },
 				{ role: 'user', content: page },
 			],
@@ -283,7 +306,8 @@ function chunkPage(page: string) {
 
 export const generateItemCandidates = async (
 	url: string,
-): Promise<Result<z.infer<z.ZodArray<typeof CandidateSchema>>, DomainError>> => {
+	existing: ExistingItemRef[] = [],
+): Promise<Result<SyncCandidate[], DomainError>> => {
 	const pageResult = await distillUrl(
 		url,
 		{ maxScrolls: 20, priority: 'background' },
@@ -291,8 +315,17 @@ export const generateItemCandidates = async (
 	);
 	if (pageResult.isErr()) return pageResult;
 
+	const refsBlock = existing.length
+		? `--- EXISTING ITEMS (REF-N) ---\n${existing
+				.map(
+					(v, i) =>
+						`- REF-${i}: name=${JSON.stringify(v.name)}${v.url ? `, url=${v.url}` : ''}${v.price != null ? `, price=${v.price}${v.priceCurrency ? ` ${v.priceCurrency}` : ''}` : ''}`,
+				)
+				.join('\n')}`
+		: '';
+
 	const chunks = chunkPage(pageResult.value);
-	const candidates: ItemCandidate[] = [];
+	const candidates: SyncCandidate[] = [];
 	let inputTokens = 0;
 	let outputTokens = 0;
 	let totalTokens = 0;
@@ -303,17 +336,16 @@ export const generateItemCandidates = async (
 				object: { result },
 				usage,
 			} = await generateObject({
-				model: modelHost('mistral-small-latest'),
-				schema: z.object({ result: z.array(CandidateSchema) }),
+				model: modelHost(ENV.GENERATION_MODEL),
+				schema: z.object({ result: z.array(SyncCandidateSchema) }),
 				maxRetries: 0,
 				messages: [
-					{ role: 'system', content: SYSTEM_PROMPT },
 					{
 						role: 'system',
-						content:
-							'You are to extract all the candidates you can find (while following the guidelines for each). Place all of the valid candidates into the result array.',
+						content: `${SYSTEM_PROMPT}\n\nYou are to extract all the candidates you can find (while following the guidelines for each). If EXISTING ITEMS are provided, match page products to their REF-N and output reference candidates for them; only output "new" candidates for products not in that list. Place all of the valid candidates into the result array.`,
 					},
 					{ role: 'user', content: `URL: ${url}` },
+					...(refsBlock ? [{ role: 'user', content: refsBlock } as const] : []),
 					{ role: 'user', content: chunk },
 				],
 			});
@@ -326,7 +358,7 @@ export const generateItemCandidates = async (
 
 		reportGenerationUsage(url, { inputTokens, outputTokens, totalTokens });
 
-		return Ok(candidates.filter((v) => v.valid));
+		return Ok(candidates.filter((v) => v.type === 'reference' || v.valid));
 	} catch (err) {
 		console.warn(err);
 
